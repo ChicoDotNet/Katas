@@ -14,6 +14,34 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Import and verify official Swift signing keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_dir="$(mktemp -d)"
+          trap 'rm -rf "$key_dir"' EXIT
+          key_fingerprint() {
+            gpg --batch --with-colons --show-keys "$1" 2>/dev/null | awk -F: '$1 == "fpr" && !seen++ {print $10}'
+          }
+          import_swift_key() {
+            local url="$1" expected="$2" key_file="$key_dir/$2.asc" attempt
+            for attempt in 1 2 3; do
+              if curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 60 "$url" --output "$key_file" &&
+                 test "$(key_fingerprint "$key_file")" = "$expected"; then
+                gpg --batch --import "$key_file"
+                return
+              fi
+              sleep "$attempt"
+            done
+            # Fallback to the public keyserver; the same pinned fingerprint is mandatory.
+            mkdir -m 700 -p "$key_dir/keyring"
+            gpg --batch --homedir "$key_dir/keyring" --keyserver hkps://keyserver.ubuntu.com --recv-keys "$expected"
+            gpg --batch --homedir "$key_dir/keyring" --armor --export "$expected" > "$key_file"
+            test "$(key_fingerprint "$key_file")" = "$expected"
+            gpg --batch --import "$key_file"
+          }
+          import_swift_key https://swift.org/keys/automatic-signing-key-4.asc E813C892820A6FA13755B268F167DF1ACF9CE069
+          import_swift_key https://swift.org/keys/release-key-swift-6.x.asc 52BB7E3DE28A71BE22EC05FFEF80A866B47A981F
       - uses: swift-actions/setup-swift@v3
         with:
           swift-version: '6.2'
