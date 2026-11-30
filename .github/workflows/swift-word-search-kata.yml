@@ -14,6 +14,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Import and verify official Swift signing keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          key_dir="$(mktemp -d)"
+          trap 'rm -rf "$key_dir"' EXIT
+          curl --fail --silent --show-error --location --retry 3 https://swift.org/keys/automatic-signing-key-4.asc --output "$key_dir/swiftly.asc"
+          curl --fail --silent --show-error --location --retry 3 https://swift.org/keys/release-key-swift-6.x.asc --output "$key_dir/swift6.asc"
+          for entry in 'swiftly.asc:E813C892820A6FA13755B268F167DF1ACF9CE069' 'swift6.asc:52BB7E3DE28A71BE22EC05FFEF80A866B47A981F'; do
+            key_file="${entry%%:*}"
+            expected="${entry#*:}"
+            fingerprint="$(gpg --batch --with-colons --show-keys "$key_dir/$key_file" | awk -F: '$1 == "fpr" {print $10; exit}')"
+            test "$fingerprint" = "$expected"
+            gpg --batch --import "$key_dir/$key_file"
+          done
       - uses: swift-actions/setup-swift@v3
         with:
           swift-version: '6.2'
